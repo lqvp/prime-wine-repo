@@ -1,0 +1,14 @@
+[Desktop Entry]
+Name=Prime Video (PrimeWine)
+Comment=Watch Amazon Prime Video in HD on Linux via Wine + Brave
+Exec=/usr/bin/prime-wine
+Icon=prime-wine
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;Network;
+StartupNotify=true
+Actions=manage;
+
+[Desktop Action manage]
+Name=Manage PrimeWine (Update Brave / Kill Wine)
+Exec=/usr/bin/prime-wine --manage

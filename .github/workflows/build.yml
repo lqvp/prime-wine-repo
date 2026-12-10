@@ -1,0 +1,117 @@
+name: Build prime-wine-bin
+
+on:
+  schedule:
+    # Check upstream GitHub releases every 6 hours
+    - cron: '0 */6 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'PKGBUILD'
+      - 'prime-wine.desktop'
+      - 'build.sh'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+    inputs:
+      force_build:
+        description: 'Force rebuild even if upstream version has not changed'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: build-prime-wine
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      upstream_version: ${{ steps.ver.outputs.upstream_version }}
+      should_build: ${{ steps.ver.outputs.should_build }}
+    steps:
+      - name: Compare upstream release with published repo
+        id: ver
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          UPSTREAM_TAG=$(curl -fsSL \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/NelloKudo/prime-wine/releases/latest" | jq -r '.tag_name')
+
+          if [[ -z "${UPSTREAM_TAG}" || "${UPSTREAM_TAG}" == "null" ]]; then
+            echo "Failed to fetch latest release from NelloKudo/prime-wine"
+            exit 1
+          fi
+
+          UPSTREAM_VERSION="${UPSTREAM_TAG#v}"
+          BUILT_VERSION=$(curl -fsSL "https://github.com/${{ github.repository }}/releases/download/repo/version.txt" 2>/dev/null | tr -d '\r\n' || echo "none")
+
+          echo "Upstream version: ${UPSTREAM_VERSION} (tag: ${UPSTREAM_TAG})"
+          echo "Built version:    ${BUILT_VERSION}"
+          echo "upstream_version=${UPSTREAM_VERSION}" >> "$GITHUB_OUTPUT"
+
+          if [[ "${{ github.event_name }}" == "push" || "${{ inputs.force_build }}" == "true" || "${UPSTREAM_VERSION}" != "${BUILT_VERSION}" ]]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Up to date. Skipping build."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build prime-wine-bin inside Arch Linux container
+        run: |
+          chmod +x build.sh
+          docker run --rm \
+            -v "${PWD}:/work" \
+            -e TARGET_VERSION="${{ needs.check.outputs.upstream_version }}" \
+            archlinux:base-devel \
+            bash /work/build.sh
+
+      - name: Publish packages to GitHub Release (repo tag)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="repo"
+          BUILT_VER=$(cat out/version.txt)
+          BUILD_DATE=$(date -u +"%Y-%m-%d %H:%M:%S UTC")
+
+          if ! gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release create "${TAG}" \
+              --title "Arch Linux Custom Repository (prime-wine-bin)" \
+              --notes "Latest version: \`v${BUILT_VER}\` (built ${BUILD_DATE})"
+          fi
+
+          OLD_PKGS=$(gh release view "${TAG}" --json assets --jq '.assets[].name | select(endswith(".pkg.tar.zst"))' || true)
+
+          gh release upload "${TAG}" out/*.pkg.tar.zst --clobber
+          gh release upload "${TAG}" \
+            out/prime-wine-custom.db \
+            out/prime-wine-custom.db.tar.zst \
+            out/prime-wine-custom.files \
+            out/prime-wine-custom.files.tar.zst \
+            out/version.txt \
+            --clobber
+
+          NEW_PKGS=$(cd out && ls -1 *.pkg.tar.zst)
+          for old in ${OLD_PKGS}; do
+            if ! echo "${NEW_PKGS}" | grep -qx "${old}"; then
+              echo "Removing old asset: ${old}"
+              gh release delete-asset "${TAG}" "${old}" --yes || true
+            fi
+          done
+
+          gh release edit "${TAG}" \
+            --notes "Latest version: \`v${BUILT_VER}\` (built ${BUILD_DATE})\n\nPackaged from https://github.com/NelloKudo/prime-wine"
