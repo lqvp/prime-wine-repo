@@ -1,4 +1,4 @@
-name: Build prime-wine-bin
+name: Build custom pacman repository
 
 on:
   schedule:
@@ -10,7 +10,9 @@ on:
       - 'PKGBUILD'
       - 'prime-wine.desktop'
       - 'build.sh'
-      - '.github/workflows/build.yml'
+      - 'scripts/publish-repo.sh'
+      - 'scripts/create-release.sh'
+      - '.github/workflows/repo.yml'
   workflow_dispatch:
     inputs:
       force_build:
@@ -69,7 +71,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Build prime-wine-bin inside Arch Linux container
         run: |
@@ -80,38 +82,14 @@ jobs:
             archlinux:base-devel \
             bash /work/build.sh
 
-      - name: Publish packages to GitHub Release (repo tag)
+      - name: Publish packages to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM_URL: https://github.com/NelloKudo/prime-wine
         run: |
-          TAG="repo"
-          BUILT_VER=$(cat out/version.txt)
-          BUILD_DATE=$(date -u +"%Y-%m-%d %H:%M:%S UTC")
-
-          if ! gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release create "${TAG}" \
-              --title "Arch Linux Custom Repository (prime-wine-bin)" \
-              --notes "Latest version: \`v${BUILT_VER}\` (built ${BUILD_DATE})"
-          fi
-
-          OLD_PKGS=$(gh release view "${TAG}" --json assets --jq '.assets[].name | select(endswith(".pkg.tar.zst"))' || true)
-
-          gh release upload "${TAG}" out/*.pkg.tar.zst --clobber
-          gh release upload "${TAG}" \
-            out/prime-wine-custom.db \
-            out/prime-wine-custom.db.tar.zst \
-            out/prime-wine-custom.files \
-            out/prime-wine-custom.files.tar.zst \
-            out/version.txt \
-            --clobber
-
-          NEW_PKGS=$(cd out && ls -1 *.pkg.tar.zst)
-          for old in ${OLD_PKGS}; do
-            if ! echo "${NEW_PKGS}" | grep -qx "${old}"; then
-              echo "Removing old asset: ${old}"
-              gh release delete-asset "${TAG}" "${old}" --yes || true
-            fi
-          done
-
-          gh release edit "${TAG}" \
-            --notes "Latest version: \`v${BUILT_VER}\` (built ${BUILD_DATE})\n\nPackaged from https://github.com/NelloKudo/prime-wine"
+          chmod +x scripts/publish-repo.sh scripts/create-release.sh
+          scripts/publish-repo.sh \
+            prime-wine-custom \
+            prime-wine-bin \
+            "Arch Linux Custom Repository (prime-wine-bin)" \
+            "Packaged from https://github.com/NelloKudo/prime-wine"

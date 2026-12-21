@@ -3,6 +3,12 @@ set -euo pipefail
 
 REPO_NAME="prime-wine-custom"
 TARGET_VERSION="${TARGET_VERSION:?TARGET_VERSION is required (e.g. 0.1.1)}"
+PKGREL=$(sed -n 's/^pkgrel=//p' /work/PKGBUILD | head -n 1)
+
+if [[ -z "${PKGREL}" ]]; then
+  echo "Failed to parse pkgrel from /work/PKGBUILD" >&2
+  exit 1
+fi
 
 echo "==> Updating Arch container and installing build prerequisites..."
 pacman -Syu --noconfirm --needed base-devel sudo squashfs-tools
@@ -43,6 +49,7 @@ cp "${REPO_NAME}.db.tar.zst" "${REPO_NAME}.db"
 cp "${REPO_NAME}.files.tar.zst" "${REPO_NAME}.files"
 
 echo "${TARGET_VERSION}" > "${OUT_DIR}/version.txt"
+echo "${TARGET_VERSION}-${PKGREL}" > "${OUT_DIR}/package-version.txt"
 
 ls -lh "${OUT_DIR}"
 echo "==> Build completed: $(cat "${OUT_DIR}/version.txt")"
